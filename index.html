@@ -38,8 +38,8 @@
   <div class="row">
     <input id="addr" placeholder="Địa chỉ ví Solana (vd: 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM)" />
     <select id="net">
-      <option value="https://api.mainnet-beta.solana.com">Mainnet</option>
-      <option value="https://api.devnet.solana.com">Devnet</option>
+      <option value="mainnet">Mainnet</option>
+      <option value="devnet">Devnet</option>
     </select>
     <button id="go">Xem ví</button>
   </div>
@@ -73,21 +73,51 @@ const TOKEN_PROGRAMS = [
 const $ = (id) => document.getElementById(id);
 const short = (s) => s.slice(0, 6) + "…" + s.slice(-6);
 
-async function rpc(url, method, params) {
+// Free public RPC endpoints, tried in order until one works (some block browser requests).
+const ENDPOINTS = {
+  mainnet: [
+    "https://solana-rpc.publicnode.com",
+    "https://solana.drpc.org",
+    "https://api.mainnet-beta.solana.com",
+  ],
+  devnet: [
+    "https://api.devnet.solana.com",
+    "https://solana-devnet-rpc.publicnode.com",
+  ],
+};
+const workingEndpoint = {};
+
+async function callOne(url, method, params) {
   const r = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
+  if (!r.ok) throw new Error("HTTP " + r.status);
   const j = await r.json();
   if (j.error) throw new Error(j.error.message);
   return j.result;
 }
 
+async function rpc(net, method, params) {
+  const list = workingEndpoint[net]
+    ? [workingEndpoint[net], ...ENDPOINTS[net].filter((u) => u !== workingEndpoint[net])]
+    : ENDPOINTS[net];
+  let lastErr;
+  for (const url of list) {
+    try {
+      const res = await callOne(url, method, params);
+      workingEndpoint[net] = url;
+      return res;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
 async function load() {
   const addr = $("addr").value.trim();
   const url = $("net").value;
-  const cluster = url.includes("devnet") ? "?cluster=devnet" : "";
+  const cluster = url === "devnet" ? "?cluster=devnet" : "";
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) {
     $("status").innerHTML = '<span class="err">Địa chỉ ví không hợp lệ.</span>';
     return;
@@ -95,8 +125,9 @@ async function load() {
   $("status").textContent = "Đang tải dữ liệu từ blockchain…";
   $("out").style.display = "none";
   try {
-    const [bal, sigs, ...tokenLists] = await Promise.all([
-      rpc(url, "getBalance", [addr]),
+    // First call finds a working endpoint; the rest reuse it.
+    const bal = await rpc(url, "getBalance", [addr]);
+    const [sigs, ...tokenLists] = await Promise.all([
       rpc(url, "getSignaturesForAddress", [addr, { limit: 10 }]),
       ...TOKEN_PROGRAMS.map((p) =>
         rpc(url, "getTokenAccountsByOwner", [addr, { programId: p }, { encoding: "jsonParsed" }])
