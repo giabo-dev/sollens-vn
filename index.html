@@ -161,7 +161,7 @@ async function load() {
       ? sigs.map((s) => `<tr><td>${s.blockTime ? new Date(s.blockTime * 1000).toLocaleString("vi-VN") : "–"}</td>
           <td class="${s.err ? "err" : "ok"}">${s.err ? "Lỗi" : "Thành công"}</td>
           <td class="mono"><a target="_blank" href="https://solscan.io/tx/${s.signature}${cluster}">${short(s.signature)}</a></td></tr>`).join("")
-      : '<tr><td colspan="3">Chưa có giao dịch.</td></tr>';
+      : `<tr><td colspan="3">RPC công khai không trả về lịch sử giao dịch. <a target="_blank" href="${solscanAcc}">Xem lịch sử trên Solscan</a> hoặc dùng "RPC riêng".</td></tr>`;
 
     $("out").style.display = "block";
     $("status").innerHTML = '<span class="ok">Xong ✓</span>';
