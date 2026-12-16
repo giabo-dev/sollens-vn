@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SolLens VN – Xem ví Solana trong 1 giây</title>
+<style>
+  :root { --bg:#0b0f1a; --card:#141b2d; --txt:#e6e9f2; --mut:#8a93a8; --acc:#14f195; --acc2:#9945ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:28px 20px 10px; text-align:center; }
+  h1 { margin:0; font-size:28px; background:linear-gradient(90deg,var(--acc2),var(--acc)); -webkit-background-clip:text; color:transparent; }
+  .sub { color:var(--mut); margin-top:6px; }
+  main { max-width:900px; margin:0 auto; padding:16px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  input, select { flex:1; min-width:220px; padding:12px; border-radius:10px; border:1px solid #2a3350; background:#0f1524; color:var(--txt); font-size:15px; }
+  select { flex:0 0 auto; min-width:140px; }
+  button { padding:12px 18px; border:0; border-radius:10px; font-weight:600; cursor:pointer; background:linear-gradient(90deg,var(--acc2),var(--acc)); color:#05110b; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-top:16px; }
+  .card h2 { margin:0 0 10px; font-size:16px; color:var(--mut); font-weight:600; }
+  .big { font-size:30px; font-weight:700; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { padding:8px 6px; border-bottom:1px solid #222a40; text-align:left; }
+  th { color:var(--mut); font-weight:500; }
+  a { color:var(--acc); text-decoration:none; }
+  .ok { color:var(--acc); } .err { color:#ff6b6b; }
+  .mono { font-family:ui-monospace,Consolas,monospace; }
+  footer { text-align:center; color:var(--mut); font-size:12px; padding:24px; }
+  .hint { color:var(--mut); font-size:13px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SolLens VN</h1>
+  <div class="sub">Dán địa chỉ ví Solana → xem số dư SOL, token và giao dịch gần đây. Không cần kết nối ví, không cần đăng nhập.</div>
+</header>
+<main>
+  <div class="row">
+    <input id="addr" placeholder="Địa chỉ ví Solana (vd: 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM)" />
+    <select id="net">
+      <option value="https://api.mainnet-beta.solana.com">Mainnet</option>
+      <option value="https://api.devnet.solana.com">Devnet</option>
+    </select>
+    <button id="go">Xem ví</button>
+  </div>
+  <div class="hint">Chỉ đọc dữ liệu công khai trên blockchain. Không bao giờ nhập seed phrase vào bất kỳ trang nào.</div>
+  <div id="status" class="hint"></div>
+
+  <div id="out" style="display:none">
+    <div class="card"><h2>Số dư SOL</h2><div class="big" id="sol">–</div></div>
+    <div class="card"><h2>Token đang giữ</h2>
+      <table><thead><tr><th>Token</th><th>Số lượng</th><th>Mint</th></tr></thead><tbody id="tokens"></tbody></table>
+    </div>
+    <div class="card"><h2>10 giao dịch gần nhất</h2>
+      <table><thead><tr><th>Thời gian</th><th>Trạng thái</th><th>Chữ ký</th></tr></thead><tbody id="txs"></tbody></table>
+    </div>
+  </div>
+</main>
+<footer>Built for Superteam Vietnam · Build Station Winter Challenge · #WinterChallenge</footer>
+
+<script>
+const KNOWN = {
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "USDC",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": "USDT",
+  "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263": "BONK",
+  "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN": "JUP",
+  "So11111111111111111111111111111111111111112": "wSOL",
+};
+const TOKEN_PROGRAMS = [
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+];
+const $ = (id) => document.getElementById(id);
+const short = (s) => s.slice(0, 6) + "…" + s.slice(-6);
+
+async function rpc(url, method, params) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message);
+  return j.result;
+}
+
+async function load() {
+  const addr = $("addr").value.trim();
+  const url = $("net").value;
+  const cluster = url.includes("devnet") ? "?cluster=devnet" : "";
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) {
+    $("status").innerHTML = '<span class="err">Địa chỉ ví không hợp lệ.</span>';
+    return;
+  }
+  $("status").textContent = "Đang tải dữ liệu từ blockchain…";
+  $("out").style.display = "none";
+  try {
+    const [bal, sigs, ...tokenLists] = await Promise.all([
+      rpc(url, "getBalance", [addr]),
+      rpc(url, "getSignaturesForAddress", [addr, { limit: 10 }]),
+      ...TOKEN_PROGRAMS.map((p) =>
+        rpc(url, "getTokenAccountsByOwner", [addr, { programId: p }, { encoding: "jsonParsed" }])
+      ),
+    ]);
+    $("sol").textContent = (bal.value / 1e9).toLocaleString("vi-VN", { maximumFractionDigits: 6 }) + " SOL";
+
+    const tokens = tokenLists.flatMap((t) => t.value)
+      .map((a) => a.account.data.parsed.info)
+      .filter((i) => Number(i.tokenAmount.uiAmount) > 0)
+      .sort((a, b) => b.tokenAmount.uiAmount - a.tokenAmount.uiAmount);
+    $("tokens").innerHTML = tokens.length
+      ? tokens.map((i) => `<tr><td>${KNOWN[i.mint] || "Token"}</td>
+          <td>${Number(i.tokenAmount.uiAmount).toLocaleString("vi-VN")}</td>
+          <td class="mono"><a target="_blank" href="https://solscan.io/token/${i.mint}${cluster}">${short(i.mint)}</a></td></tr>`).join("")
+      : '<tr><td colspan="3">Không có token nào.</td></tr>';
+
+    $("txs").innerHTML = sigs.length
+      ? sigs.map((s) => `<tr><td>${s.blockTime ? new Date(s.blockTime * 1000).toLocaleString("vi-VN") : "–"}</td>
+          <td class="${s.err ? "err" : "ok"}">${s.err ? "Lỗi" : "Thành công"}</td>
+          <td class="mono"><a target="_blank" href="https://solscan.io/tx/${s.signature}${cluster}">${short(s.signature)}</a></td></tr>`).join("")
+      : '<tr><td colspan="3">Chưa có giao dịch.</td></tr>';
+
+    $("out").style.display = "block";
+    $("status").innerHTML = '<span class="ok">Xong ✓</span>';
+  } catch (e) {
+    $("status").innerHTML = `<span class="err">Lỗi: ${e.message}. RPC công khai có thể đang giới hạn – thử lại sau vài giây.</span>`;
+  }
+}
+$("go").onclick = load;
+$("addr").addEventListener("keydown", (e) => e.key === "Enter" && load());
+</script>
+</body>
+</html>
