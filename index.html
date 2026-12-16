@@ -43,6 +43,9 @@
     </select>
     <button id="go">Xem ví</button>
   </div>
+  <div class="row" style="margin-top:8px">
+    <input id="custom" placeholder="(Tùy chọn) RPC riêng, vd: https://mainnet.helius-rpc.com/?api-key=... – để xem token trên Mainnet" />
+  </div>
   <div class="hint">Chỉ đọc dữ liệu công khai trên blockchain. Không bao giờ nhập seed phrase vào bất kỳ trang nào.</div>
   <div id="status" class="hint"></div>
 
@@ -77,7 +80,6 @@ const short = (s) => s.slice(0, 6) + "…" + s.slice(-6);
 const ENDPOINTS = {
   mainnet: [
     "https://solana-rpc.publicnode.com",
-    "https://solana.drpc.org",
     "https://api.mainnet-beta.solana.com",
   ],
   devnet: [
@@ -100,9 +102,11 @@ async function callOne(url, method, params) {
 }
 
 async function rpc(net, method, params) {
-  const list = workingEndpoint[net]
-    ? [workingEndpoint[net], ...ENDPOINTS[net].filter((u) => u !== workingEndpoint[net])]
-    : ENDPOINTS[net];
+  const custom = $("custom").value.trim();
+  const base = custom ? [custom, ...ENDPOINTS[net]] : ENDPOINTS[net];
+  const list = workingEndpoint[net] && !custom
+    ? [workingEndpoint[net], ...base.filter((u) => u !== workingEndpoint[net])]
+    : base;
   let lastErr;
   for (const url of list) {
     try {
@@ -125,9 +129,9 @@ async function load() {
   $("status").textContent = "Đang tải dữ liệu từ blockchain…";
   $("out").style.display = "none";
   try {
-    // First call finds a working endpoint; the rest reuse it.
+    // Each section loads independently so one blocked method doesn't break the page.
     const bal = await rpc(url, "getBalance", [addr]);
-    const [sigs, ...tokenLists] = await Promise.all([
+    const [sigsR, ...tokenR] = await Promise.allSettled([
       rpc(url, "getSignaturesForAddress", [addr, { limit: 10 }]),
       ...TOKEN_PROGRAMS.map((p) =>
         rpc(url, "getTokenAccountsByOwner", [addr, { programId: p }, { encoding: "jsonParsed" }])
@@ -135,7 +139,11 @@ async function load() {
     ]);
     $("sol").textContent = (bal.value / 1e9).toLocaleString("vi-VN", { maximumFractionDigits: 6 }) + " SOL";
 
-    const tokens = tokenLists.flatMap((t) => t.value)
+    const solscanAcc = `https://solscan.io/account/${addr}${cluster}`;
+    if (tokenR.every((r) => r.status === "rejected")) {
+      $("tokens").innerHTML = `<tr><td colspan="3">RPC công khai không cho đọc danh sách token. Dán RPC miễn phí (vd Helius) vào ô "RPC riêng" hoặc <a target="_blank" href="${solscanAcc}">xem trên Solscan</a>.</td></tr>`;
+    } else {
+    const tokens = tokenR.filter((r) => r.status === "fulfilled").flatMap((r) => r.value.value)
       .map((a) => a.account.data.parsed.info)
       .filter((i) => Number(i.tokenAmount.uiAmount) > 0)
       .sort((a, b) => b.tokenAmount.uiAmount - a.tokenAmount.uiAmount);
@@ -144,8 +152,12 @@ async function load() {
           <td>${Number(i.tokenAmount.uiAmount).toLocaleString("vi-VN")}</td>
           <td class="mono"><a target="_blank" href="https://solscan.io/token/${i.mint}${cluster}">${short(i.mint)}</a></td></tr>`).join("")
       : '<tr><td colspan="3">Không có token nào.</td></tr>';
+    }
 
-    $("txs").innerHTML = sigs.length
+    const sigs = sigsR.status === "fulfilled" ? sigsR.value : null;
+    $("txs").innerHTML = !sigs
+      ? `<tr><td colspan="3">Không tải được giao dịch. <a target="_blank" href="${solscanAcc}">Xem trên Solscan</a>.</td></tr>`
+      : sigs.length
       ? sigs.map((s) => `<tr><td>${s.blockTime ? new Date(s.blockTime * 1000).toLocaleString("vi-VN") : "–"}</td>
           <td class="${s.err ? "err" : "ok"}">${s.err ? "Lỗi" : "Thành công"}</td>
           <td class="mono"><a target="_blank" href="https://solscan.io/tx/${s.signature}${cluster}">${short(s.signature)}</a></td></tr>`).join("")
